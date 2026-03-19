@@ -6,16 +6,104 @@
 //
 
 import SwiftUI
+import PhotosUI
 
 struct ContentView: View {
+    @State private var selectedItems: [PhotosPickerItem] = []
+    @State private var photos: [PhotoItem] = []
+    
     var body: some View {
         VStack {
-            Image(systemName: "globe")
-                .imageScale(.large)
-                .foregroundStyle(.tint)
-            Text("Hello, world!")
+            PhotosPicker(
+                selection: $selectedItems,
+                maxSelectionCount: 10,
+                matching: .images
+            ) {
+                Text("Pick Photos")
+            }
+            .onChange(of: selectedItems) { _, _ in
+                Task {
+                    await loadPhotos()
+                }
+            }
+            
+            ScrollView {
+                LazyVStack(alignment: .leading, spacing: 16) {
+                    ForEach(photos) { photo in
+                        PhotoRow(photo: photo)
+                    }
+                }
+                .padding()
+            }
         }
-        .padding()
+    }
+    
+    func loadPhotos() async {
+        var tempPhotos: [PhotoItem] = []
+        
+        for item in selectedItems {
+            guard let data = try? await item.loadTransferable(type: Data.self),
+                  let image = UIImage(data: data),
+                  let source = CGImageSourceCreateWithData(data as CFData, nil),
+                  let metadata = CGImageSourceCopyPropertiesAtIndex(source, 0, nil) as? [String: Any]
+            else { continue }
+            
+            let date = extractDate(from: metadata) ?? Date()
+            
+            tempPhotos.append(PhotoItem(image: image, date: date))
+        }
+        
+        // Sort by date (latest first)
+        photos = tempPhotos.sorted { $0.date > $1.date }
+    }
+    
+    func extractDate(from metadata: [String: Any]) -> Date? {
+        if let exif = metadata[kCGImagePropertyExifDictionary as String] as? [String: Any],
+           let dateString = exif[kCGImagePropertyExifDateTimeOriginal as String] as? String {
+            
+            let formatter = DateFormatter()
+            formatter.dateFormat = "yyyy:MM:dd HH:mm:ss"
+            return formatter.date(from: dateString)
+        }
+        
+        return nil
+    }
+}
+
+struct PhotoRow: View {
+    let photo: PhotoItem
+    
+    var body: some View {
+        HStack(alignment: .top, spacing: 12) {
+            
+            // Timeline indicator
+            VStack {
+                Circle()
+                    .frame(width: 10, height: 10)
+                Rectangle()
+                    .frame(width: 2)
+                    .foregroundColor(.gray.opacity(0.3))
+            }
+            
+            VStack(alignment: .leading) {
+                Image(uiImage: photo.image)
+                    .resizable()
+                    .scaledToFit()
+                    .frame(height: 200)
+                    .cornerRadius(10)
+                
+                Text(formattedDate(photo.date))
+                    .font(.caption)
+                    .foregroundColor(.gray)
+            }
+        }
+    }
+    
+    private func formattedDate(_ date: Date) -> String {
+        let formatter = DateFormatter()
+        formatter.dateStyle = .medium
+        formatter.timeStyle = .short
+        return formatter.string(from: date)
     }
 }
 
