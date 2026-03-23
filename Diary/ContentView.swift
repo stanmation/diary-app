@@ -11,6 +11,7 @@ import PhotosUI
 struct ContentView: View {
     @State private var selectedItems: [PhotosPickerItem] = []
     @State private var photos: [PhotoItem] = []
+    @State private var tappedPhoto: PhotoItem? = nil
     
     var body: some View {
         VStack {
@@ -30,10 +31,15 @@ struct ContentView: View {
             ScrollView {
                 LazyVStack(alignment: .leading, spacing: 16) {
                     ForEach(photos) { photo in
-                        PhotoRow(photo: photo)
+                        PhotoRow(photo: photo) {
+                            self.tappedPhoto = $0
+                        }
                     }
                 }
                 .padding()
+            }
+            .fullScreenCover(item: $tappedPhoto) { photo in
+                FullScreenPhotoView(photo: photo)
             }
         }
     }
@@ -72,6 +78,7 @@ struct ContentView: View {
 
 struct PhotoRow: View {
     let photo: PhotoItem
+    let onTap: (PhotoItem) -> Void
     
     var body: some View {
         HStack(alignment: .top, spacing: 12) {
@@ -91,6 +98,9 @@ struct PhotoRow: View {
                     .scaledToFit()
                     .frame(height: 200)
                     .cornerRadius(10)
+                    .onTapGesture {
+                        onTap(photo)
+                    }
                 
                 Text(formattedDate(photo.date))
                     .font(.caption)
@@ -104,6 +114,29 @@ struct PhotoRow: View {
         formatter.dateStyle = .medium
         formatter.timeStyle = .short
         return formatter.string(from: date)
+    }
+}
+
+struct FullScreenPhotoView: View {
+    let photo: PhotoItem
+    @Environment(\.dismiss) var dismiss
+    
+    var body: some View {
+        ZStack(alignment: .topTrailing) {
+            Color.black.ignoresSafeArea()
+            
+            Image(uiImage: photo.image)
+                .resizable()
+                .scaledToFit()
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+            
+            Button(action: { dismiss() }) {
+                Image(systemName: "xmark.circle.fill")
+                    .font(.largeTitle)
+                    .foregroundColor(.white)
+                    .padding()
+            }
+        }
     }
 }
 
