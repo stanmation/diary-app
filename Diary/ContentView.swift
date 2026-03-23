@@ -13,6 +13,18 @@ struct ContentView: View {
     @State private var photos: [PhotoItem] = []
     @State private var tappedPhoto: PhotoItem? = nil
     
+    // Group photos by year
+    var photosByYear: [(year: Int, photos: [PhotoItem])] {
+        let calendar = Calendar.current
+        let grouped = Dictionary(grouping: photos) { photo in
+            calendar.component(.year, from: photo.date)
+        }
+        
+        // Sort by year descending
+        return grouped.map { ($0.key, $0.value) }
+                      .sorted { $0.year > $1.year }
+    }
+    
     var body: some View {
         VStack {
             PhotosPicker(
@@ -29,14 +41,22 @@ struct ContentView: View {
             }
             
             ScrollView {
-                LazyVStack(alignment: .leading, spacing: 16) {
-                    ForEach(photos) { photo in
-                        PhotoRow(photo: photo) {
-                            self.tappedPhoto = $0
+                LazyVStack(alignment: .leading, spacing: 24) {
+                    ForEach(photosByYear, id:\.year) { section in
+                        // Year header
+                        Text(String(section.year))
+                            .font(.title2.bold())
+                            .padding(.horizontal)
+                            .padding(.top, 16)
+                        
+                        ForEach(section.photos) { photo in
+                            PhotoRow(photo: photo) { tappedPhoto in
+                                self.tappedPhoto = tappedPhoto
+                            }
                         }
                     }
                 }
-                .padding()
+                .padding(.bottom)
             }
             .fullScreenCover(item: $tappedPhoto) { photo in
                 FullScreenPhotoView(photo: photo)
