@@ -7,158 +7,167 @@
 
 import SwiftUI
 import PhotosUI
+import SwiftData
 
 struct ContentView: View {
-    @State private var selectedItems: [PhotosPickerItem] = []
-    @State private var photos: [PhotoItem] = []
-    @State private var tappedPhoto: PhotoItem? = nil
     
-    // Group photos by year
-    var photosByYear: [(year: Int, photos: [PhotoItem])] {
-        let calendar = Calendar.current
-        let grouped = Dictionary(grouping: photos) { photo in
-            calendar.component(.year, from: photo.date)
-        }
-        
-        // Sort by year descending
-        return grouped.map { ($0.key, $0.value) }
-                      .sorted { $0.year > $1.year }
-    }
+    // MARK: - SwiftData
+    @Environment(\.modelContext) private var modelContext
+    
+    @Query(sort: \StoredPhoto.date, order: .reverse)
+    private var storedPhotos: [StoredPhoto]
+    
+    // MARK: - UI State
+    @State private var selectedPhotos: [PhotoItem] = []
+    @State private var tappedPhoto: PhotoItem?
+    @State private var pickerItems: [PhotosPickerItem] = []
     
     var body: some View {
-        VStack {
-            PhotosPicker(
-                selection: $selectedItems,
-                maxSelectionCount: 10,
-                matching: .images
-            ) {
-                Text("Pick Photos")
-            }
-            .onChange(of: selectedItems) { _, _ in
-                Task {
-                    await loadPhotos()
+        NavigationStack {
+            VStack {
+                
+                // MARK: - Picker
+                PhotosPicker(
+                    selection: $pickerItems,
+                    maxSelectionCount: 10,
+                    matching: .images
+                ) {
+                    Text("Select Photos")
+                        .padding()
+                        .background(Color.blue.opacity(0.2))
+                        .cornerRadius(10)
                 }
-            }
-            
-            ScrollView {
-                LazyVStack(alignment: .leading, spacing: 24) {
-                    ForEach(photosByYear, id:\.year) { section in
-                        // Year header
-                        Text(String(section.year))
-                            .font(.title2.bold())
-                            .padding(.horizontal)
-                            .padding(.top, 16)
-                        
-                        ForEach(section.photos) { photo in
-                            PhotoRow(photo: photo) { tappedPhoto in
-                                self.tappedPhoto = tappedPhoto
+                .onChange(of: pickerItems) { _, newItems in
+                    Task {
+                        await loadSelectedPhotos(items: newItems)
+                    }
+                }
+                
+                // MARK: - Timeline
+                ScrollView {
+                    LazyVStack(alignment: .leading, spacing: 24) {
+                        ForEach(groupedByYear(), id: \.year) { section in
+                            
+                            Text(String(section.year))
+                                .font(.title2.bold())
+                                .padding(.horizontal)
+                                .padding(.top, 16)
+                            
+                            ForEach(section.photos) { photo in
+                                PhotoRow(photo: photo) { tapped in
+                                    tappedPhoto = tapped
+                                }
                             }
                         }
                     }
+                    .padding(.bottom)
                 }
-                .padding(.bottom)
             }
+            .navigationTitle("My Photos")
+            
+            // MARK: - Save Button
+            .toolbar {
+                ToolbarItem(placement: .navigationBarTrailing) {
+                    Button {
+                        saveSelectedPhotos()
+                    } label: {
+                        Image(systemName: "square.and.arrow.down")
+                    }
+                    .disabled(selectedPhotos.isEmpty)
+                }
+            }
+            
+            // MARK: - Fullscreen photo
             .fullScreenCover(item: $tappedPhoto) { photo in
                 FullScreenPhotoView(photo: photo)
             }
         }
     }
     
-    func loadPhotos() async {
-        var tempPhotos: [PhotoItem] = []
-        
-        for item in selectedItems {
-            guard let data = try? await item.loadTransferable(type: Data.self),
-                  let image = UIImage(data: data),
-                  let source = CGImageSourceCreateWithData(data as CFData, nil),
-                  let metadata = CGImageSourceCopyPropertiesAtIndex(source, 0, nil) as? [String: Any]
-            else { continue }
-            
-            let date = extractDate(from: metadata) ?? Date()
-            
-            tempPhotos.append(PhotoItem(image: image, date: date))
-        }
-        
-        // Sort by date (latest first)
-        photos = tempPhotos.sorted { $0.date > $1.date }
+    // MARK: - Merge persisted + selected
+    private var allPhotos: [PhotoItem] {
+        selectedPhotos + persistedPhotoItems
     }
     
-    func extractDate(from metadata: [String: Any]) -> Date? {
-        if let exif = metadata[kCGImagePropertyExifDictionary as String] as? [String: Any],
-           let dateString = exif[kCGImagePropertyExifDateTimeOriginal as String] as? String {
+    private var persistedPhotoItems: [PhotoItem] {
+        storedPhotos.compactMap { stored -> PhotoItem? in
+            guard let image = UIImage(data: stored.imageData) else { return nil }
             
-            let formatter = DateFormatter()
-            formatter.dateFormat = "yyyy:MM:dd HH:mm:ss"
-            return formatter.date(from: dateString)
+            return PhotoItem(
+                image: image,
+                date: stored.date
+            )
+        }
+    }
+    
+    // MARK: - Group by Year
+    private func groupedByYear() -> [(year: Int, photos: [PhotoItem])] {
+        let calendar = Calendar.current
+        
+        let grouped = Dictionary(grouping: allPhotos) { photo in
+            calendar.component(.year, from: photo.date)
         }
         
-        return nil
+        return grouped.map { ($0.key, $0.value) }
+                      .sorted { $0.year > $1.year }
     }
-}
-
-struct PhotoRow: View {
-    let photo: PhotoItem
-    let onTap: (PhotoItem) -> Void
     
-    var body: some View {
-        HStack(alignment: .top, spacing: 12) {
-            
-            // Timeline indicator
-            VStack {
-                Circle()
-                    .frame(width: 10, height: 10)
-                Rectangle()
-                    .frame(width: 2)
-                    .foregroundColor(.gray.opacity(0.3))
-            }
-            
-            VStack(alignment: .leading) {
-                Image(uiImage: photo.image)
-                    .resizable()
-                    .scaledToFit()
-                    .frame(height: 200)
-                    .cornerRadius(10)
-                    .onTapGesture {
-                        onTap(photo)
-                    }
+    // MARK: - Load from PhotosPicker
+    private func loadSelectedPhotos(items: [PhotosPickerItem]) async {
+        var temp: [PhotoItem] = []
+        
+        for item in items {
+            if let data = try? await item.loadTransferable(type: Data.self),
+               let uiImage = UIImage(data: data) {
                 
-                Text(formattedDate(photo.date))
-                    .font(.caption)
-                    .foregroundColor(.gray)
+                let date = extractDate(from: data) ?? Date()
+                
+                let photo = PhotoItem(
+                    image: uiImage,
+                    date: date
+                )
+                
+                temp.append(photo)
             }
+        }
+        
+        selectedPhotos = temp
+    }
+    
+    // MARK: - Save to SwiftData
+    private func saveSelectedPhotos() {
+        Task {
+            for photo in selectedPhotos {
+                if let data = photo.image.jpegData(compressionQuality: 0.8) {
+                    let stored = StoredPhoto(
+                        imageData: data,
+                        date: photo.date
+                    )
+                    modelContext.insert(stored)
+                }
+            }
+            
+            try? modelContext.save()
+            
+            // Clear in-memory photos to avoid duplication
+            selectedPhotos.removeAll()
         }
     }
     
-    private func formattedDate(_ date: Date) -> String {
+    // MARK: - Metadata helpers
+    private func extractDate(from data: Data) -> Date? {
+        guard let source = CGImageSourceCreateWithData(data as CFData, nil),
+              let metadata = CGImageSourceCopyPropertiesAtIndex(source, 0, nil) as? [String: Any],
+              let exif = metadata[kCGImagePropertyExifDictionary as String] as? [String: Any],
+              let dateString = exif[kCGImagePropertyExifDateTimeOriginal as String] as? String
+        else { return nil }
+        
         let formatter = DateFormatter()
-        formatter.dateStyle = .medium
-        formatter.timeStyle = .short
-        return formatter.string(from: date)
+        formatter.dateFormat = "yyyy:MM:dd HH:mm:ss"
+        return formatter.date(from: dateString)
     }
 }
 
-struct FullScreenPhotoView: View {
-    let photo: PhotoItem
-    @Environment(\.dismiss) var dismiss
-    
-    var body: some View {
-        ZStack(alignment: .topTrailing) {
-            Color.black.ignoresSafeArea()
-            
-            Image(uiImage: photo.image)
-                .resizable()
-                .scaledToFit()
-                .frame(maxWidth: .infinity, maxHeight: .infinity)
-            
-            Button(action: { dismiss() }) {
-                Image(systemName: "xmark.circle.fill")
-                    .font(.largeTitle)
-                    .foregroundColor(.white)
-                    .padding()
-            }
-        }
-    }
-}
 
 #Preview {
     ContentView()
