@@ -12,8 +12,8 @@ import SwiftData
 struct DiaryApp: App {
     var body: some Scene {
         WindowGroup {
-            ContentView()
-                .modelContainer(for: StoredPhoto.self)
+            TimelineListView()
+                .modelContainer(for: Timeline.self)
         }
     }
 }

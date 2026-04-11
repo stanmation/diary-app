@@ -1,32 +1,35 @@
 //
-//  ContentView.swift
+//  TimelineDetailView.swift
 //  Diary
 //
-//  Created by Stanley Darmawan on 17/3/2026.
+//  Created by Stanley Darmawan on 11/4/2026.
 //
 
 import SwiftUI
 import PhotosUI
 import SwiftData
 
-struct ContentView: View {
+struct TimelineDetailView: View {
     
     // MARK: - SwiftData
     @Environment(\.modelContext) private var modelContext
-    
-    @Query(sort: \StoredPhoto.date, order: .reverse)
-    private var storedPhotos: [StoredPhoto]
+    @Environment(\.dismiss) private var dismiss
+    let timeline: Timeline
     
     // MARK: - UI State
     @State private var selectedPhotos: [PhotoItem] = []
     @State private var tappedPhoto: PhotoItem?
+    @State private var tappedStoredPhotoId: UUID?
     @State private var pickerItems: [PhotosPickerItem] = []
+    @State private var showingCategoryEditor = false
+    @State private var showingPhotoPreview = false
+    @State private var showingDeleteConfirmation = false
     
     var body: some View {
-        NavigationStack {
-            VStack {
-                
-                // MARK: - Picker
+        VStack {
+            
+            // MARK: - Picker
+            HStack {
                 PhotosPicker(
                     selection: $pickerItems,
                     maxSelectionCount: 10,
@@ -40,46 +43,91 @@ struct ContentView: View {
                 .onChange(of: pickerItems) { _, newItems in
                     Task {
                         await loadSelectedPhotos(items: newItems)
+                        showingPhotoPreview = !selectedPhotos.isEmpty
                     }
                 }
                 
-                // MARK: - Timeline
-                ScrollView {
-                    LazyVStack(alignment: .leading, spacing: 24) {
-                        ForEach(groupedByYear(), id: \.year) { section in
-                            
-                            Text(String(section.year))
-                                .font(.title2.bold())
-                                .padding(.horizontal)
-                                .padding(.top, 16)
-                            
-                            ForEach(section.photos) { photo in
-                                PhotoRow(photo: photo) { tapped in
-                                    tappedPhoto = tapped
-                                }
+                Spacer()
+                
+                // Category Badge
+                Label(timeline.category.displayName, systemImage: timeline.category.icon)
+                    .foregroundColor(.white)
+                    .padding(.horizontal, 12)
+                    .padding(.vertical, 8)
+                    .background(timeline.category.color)
+                    .cornerRadius(8)
+            }
+            .padding()
+            
+            // MARK: - Timeline
+            ScrollView {
+                LazyVStack(alignment: .leading, spacing: 24) {
+                    ForEach(groupedByYear(), id: \.year) { section in
+                        
+                        Text(String(section.year))
+                            .font(.title2.bold())
+                            .padding(.horizontal)
+                            .padding(.top, 16)
+                        
+                        ForEach(section.photos) { photo in
+                            PhotoRow(photo: photo) { tapped in
+                                tappedPhoto = tapped
+                                tappedStoredPhotoId = getStoredPhoto(for: tapped)?.id
                             }
                         }
                     }
-                    .padding(.bottom)
                 }
+                .padding(.bottom)
             }
-            .navigationTitle("My Photos")
-            
-            // MARK: - Save Button
-            .toolbar {
-                ToolbarItem(placement: .navigationBarTrailing) {
+        }
+        .navigationTitle(timeline.name)
+        
+        // MARK: - Toolbar
+        .toolbar {
+            ToolbarItem(placement: .navigationBarTrailing) {
+                HStack(spacing: 12) {
                     Button {
                         saveSelectedPhotos()
                     } label: {
                         Image(systemName: "square.and.arrow.down")
                     }
                     .disabled(selectedPhotos.isEmpty)
+                    
+                    Button(role: .destructive) {
+                        showingDeleteConfirmation = true
+                    } label: {
+                        Image(systemName: "trash")
+                    }
                 }
             }
-            
-            // MARK: - Fullscreen photo
-            .fullScreenCover(item: $tappedPhoto) { photo in
-                FullScreenPhotoView(photo: photo)
+        }
+        .confirmationDialog(
+            "Delete Timeline",
+            isPresented: $showingDeleteConfirmation,
+            presenting: timeline
+        ) { _ in
+            Button("Delete", role: .destructive) {
+                deleteTimeline()
+            }
+        } message: { timeline in
+            Text("Are you sure you want to delete '\(timeline.name)'? This action cannot be undone.")
+        }
+        
+        // MARK: - Fullscreen photo
+        .fullScreenCover(item: $tappedPhoto) { photo in
+            FullScreenPhotoView(photo: photo) {
+                showingCategoryEditor = true
+            }
+        }
+        .sheet(isPresented: $showingCategoryEditor) {
+            if let storedPhotoId = tappedStoredPhotoId,
+               let storedPhoto = timeline.photos.first(where: { $0.id == storedPhotoId }) {
+                PhotoCategoryEditorView(photo: storedPhoto)
+            }
+        }
+        .sheet(isPresented: $showingPhotoPreview) {
+            SelectedPhotosPreviewView(selectedPhotos: $selectedPhotos) {
+                saveSelectedPhotos()
             }
         }
     }
@@ -90,13 +138,20 @@ struct ContentView: View {
     }
     
     private var persistedPhotoItems: [PhotoItem] {
-        storedPhotos.compactMap { stored -> PhotoItem? in
+        timeline.photos.compactMap { stored -> PhotoItem? in
             guard let image = UIImage(data: stored.imageData) else { return nil }
             
             return PhotoItem(
                 image: image,
                 date: stored.date
             )
+        }
+    }
+    
+    // Mapping from PhotoItem date/content to StoredPhoto
+    private func getStoredPhoto(for photoItem: PhotoItem) -> StoredPhoto? {
+        return timeline.photos.first { stored in
+            stored.date.timeIntervalSince1970 == photoItem.date.timeIntervalSince1970
         }
     }
     
@@ -141,8 +196,10 @@ struct ContentView: View {
                 if let data = photo.image.jpegData(compressionQuality: 0.8) {
                     let stored = StoredPhoto(
                         imageData: data,
-                        date: photo.date
+                        date: photo.date,
+                        timeline: timeline
                     )
+                    stored.categories = photo.categories
                     modelContext.insert(stored)
                 }
             }
@@ -166,9 +223,17 @@ struct ContentView: View {
         formatter.dateFormat = "yyyy:MM:dd HH:mm:ss"
         return formatter.date(from: dateString)
     }
+    
+    // MARK: - Delete Timeline
+    private func deleteTimeline() {
+        modelContext.delete(timeline)
+        try? modelContext.save()
+        dismiss()
+    }
 }
 
-
 #Preview {
-    ContentView()
+    let timeline = Timeline(name: "My Photos")
+    TimelineDetailView(timeline: timeline)
+        .modelContainer(for: Timeline.self, inMemory: true)
 }

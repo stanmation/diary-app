@@ -13,10 +13,14 @@ class StoredPhoto {
     var id: UUID
     var imageData: Data
     var date: Date
+    var timeline: Timeline?
+    var categories: [Category] = []
     
-    init(imageData: Data, date: Date) {
+    init(imageData: Data, date: Date, timeline: Timeline? = nil) {
         self.id = UUID()
         self.imageData = imageData
         self.date = date
+        self.timeline = timeline
+        self.categories = []
     }
 }

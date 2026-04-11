@@ -9,22 +9,41 @@ import SwiftUI
 
 struct FullScreenPhotoView: View {
     let photo: PhotoItem
+    var onEditTapped: (() -> Void)?
     @Environment(\.dismiss) var dismiss
     
     var body: some View {
         ZStack(alignment: .topTrailing) {
             Color.black.ignoresSafeArea()
             
-            Image(uiImage: photo.image)
-                .resizable()
-                .scaledToFit()
-                .frame(maxWidth: .infinity, maxHeight: .infinity)
+            VStack {
+                Image(uiImage: photo.image)
+                    .resizable()
+                    .scaledToFit()
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+            }
             
-            Button(action: { dismiss() }) {
-                Image(systemName: "xmark.circle.fill")
-                    .font(.largeTitle)
-                    .foregroundColor(.white)
-                    .padding()
+            VStack(alignment: .trailing, spacing: 16) {
+                Button(action: { dismiss() }) {
+                    Image(systemName: "xmark.circle.fill")
+                        .font(.largeTitle)
+                        .foregroundColor(.white)
+                        .padding()
+                }
+                
+                if onEditTapped != nil {
+                    Button(action: {
+                        onEditTapped?()
+                        dismiss()
+                    }) {
+                        Image(systemName: "pencil.circle.fill")
+                            .font(.largeTitle)
+                            .foregroundColor(.blue)
+                            .padding()
+                    }
+                }
+                
+                Spacer()
             }
         }
     }

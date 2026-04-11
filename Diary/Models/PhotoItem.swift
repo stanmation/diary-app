@@ -12,4 +12,5 @@ struct PhotoItem: Identifiable {
     let id = UUID()
     let image: UIImage
     let date: Date
+    var categories: [Category] = []
 }
